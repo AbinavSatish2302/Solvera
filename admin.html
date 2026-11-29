@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SOLVERA Operations Admin</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0D0D0D">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{color-scheme:dark;--void:#0D0D0D;--surface:#171717;--ember:#F97316;--signal:#22C55E;--gold:#FBBF24;--chalk:#FAFAFA;--slate:#A3A3A3;--border:rgba(255,255,255,.09)}
+body{background:var(--void);color:var(--chalk);font-family:'Inter',sans-serif;line-height:1.6;min-height:100svh}
+.wrap{max-width:1180px;margin:0 auto;padding:2rem clamp(1rem,4vw,2rem)}
+.head{display:flex;align-items:center;justify-content:space-between;padding-bottom:1.25rem;border-bottom:1px solid var(--border);margin-bottom:2rem;gap:1rem;flex-wrap:wrap}
+.logo{font-family:'Manrope',sans-serif;font-weight:800;font-size:1.15rem}
+.logo span{color:var(--ember)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.5rem}
+.login-box{max-width:460px;margin:4rem auto}
+.mono{font-family:'JetBrains Mono',monospace;font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;color:var(--slate)}
+input,select,textarea{width:100%;background:#0e1012;border:1px solid rgba(255,255,255,.14);border-radius:8px;color:var(--chalk);padding:.68rem .85rem;font-family:inherit;font-size:.86rem;margin-top:.35rem}
+button{background:var(--ember);color:#fff;border:none;border-radius:8px;padding:.58rem 1rem;font-family:'Manrope',sans-serif;font-weight:700;font-size:.8rem;cursor:pointer;transition:opacity .2s}
+button:hover{opacity:.9}
+button.sec{background:transparent;border:1px solid rgba(255,255,255,.18);color:var(--chalk)}
+button.ok{background:rgba(34,197,94,.14);border:1px solid rgba(34,197,94,.4);color:var(--signal)}
+button.warn{background:rgba(249,115,22,.14);border:1px solid rgba(249,115,22,.4);color:#FB923C}
+button.danger{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.38);color:#FCA5A5}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.85rem;margin-bottom:1.5rem}
+.stat-v{font-family:'Manrope',sans-serif;font-size:1.9rem;font-weight:800;color:var(--ember)}
+.grid{display:grid;grid-template-columns:1fr;gap:1.25rem}
+.notice{padding:.9rem 1.1rem;border-radius:10px;border:1px solid rgba(249,115,22,.35);background:rgba(249,115,22,.07);font-size:.86rem;color:var(--chalk);margin-bottom:1.25rem;line-height:1.6}
+.item{border:1px solid var(--border);border-radius:12px;padding:1.15rem;background:#111;margin-bottom:.75rem}
+.row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.tabs{display:flex;gap:.45rem;flex-wrap:wrap;margin-bottom:1rem}
+.tab{background:#0e1012;border:1px solid var(--border);color:var(--slate);padding:.38rem .75rem;border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:.66rem;text-transform:uppercase}
+.tab.active{background:rgba(249,115,22,.14);border-color:rgba(249,115,22,.45);color:var(--chalk)}
+.badge{font-family:'JetBrains Mono',monospace;font-size:.62rem;padding:.18rem .5rem;border-radius:5px;border:1px solid var(--border);text-transform:uppercase}
+.badge.approved{color:var(--signal);border-color:rgba(34,197,94,.4)}
+.badge.pending{color:#FB923C;border-color:rgba(249,115,22,.45)}
+.badge.rejected{color:#FCA5A5;border-color:rgba(239,68,68,.4)}
+.avatar-img{width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,.15)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <div class="logo">SOLV<span>ERA</span> Admin</div>
+      <div class="mono" style="margin-top:.2rem">Review Moderation &amp; Project Inquiry Console</div>
+    </div>
+    <div style="display:flex;gap:.6rem;align-items:center">
+      <a href="index.html" style="color:var(--slate);font-size:.85rem;padding:.5rem .8rem;border:1px solid var(--border);border-radius:8px;text-decoration:none">&larr; Public Site</a>
+      <button id="logoutBtn" class="sec" type="button" style="display:none">Sign Out</button>
+    </div>
+  </div>
+
+  <div id="statusNotice" class="notice" style="display:none"></div>
+
+  <div id="loginView" class="card login-box">
+    <div class="mono" style="color:var(--ember);margin-bottom:.4rem">Protected Area</div>
+    <h1 style="font-family:'Manrope',sans-serif;font-size:1.35rem;margin-bottom:.4rem">Administrator Sign-In</h1>
+    <p style="font-size:.86rem;color:var(--slate);margin-bottom:1.1rem">Authenticated server session verified against <code>ADMIN_PASSWORD_HASH</code> and <code>SESSION_SECRET</code> environment variables. Never stored in frontend code.</p>
+    <form id="loginForm">
+      <label class="mono" for="adminPass">Admin Password</label>
+      <input id="adminPass" type="password" required autocomplete="current-password">
+      <div id="loginErr" style="color:#FCA5A5;font-size:.8rem;margin-top:.6rem"></div>
+      <button type="submit" style="width:100%;margin-top:1rem;padding:.75rem">Authenticate &rarr;</button>
+    </form>
+  </div>
+
+  <div id="dashView" style="display:none">
+    <div class="stats" id="statsGrid"></div>
+    <div class="grid">
+      <div class="card">
+        <div class="row" style="margin-bottom:1rem">
+          <div>
+            <h2 style="font-family:'Manrope',sans-serif;font-size:1.12rem">Review Moderation Queue</h2>
+            <p style="font-size:.82rem;color:var(--slate)">Only Approved 4★ &amp; 5★ reviews appear in the public carousel. Original client ratings cannot be altered.</p>
+          </div>
+          <button id="refreshBtn" class="sec" type="button">Refresh</button>
+        </div>
+        <div class="tabs" id="revFilterTabs">
+          <button class="tab active" type="button" data-rfilter="all">All</button>
+          <button class="tab" type="button" data-rfilter="pending_approval">Pending Approval</button>
+          <button class="tab" type="button" data-rfilter="approved">Approved</button>
+          <button class="tab" type="button" data-rfilter="rejected">Rejected</button>
+        </div>
+        <div id="revList"></div>
+      </div>
+
+      <div class="card">
+        <h2 style="font-family:'Manrope',sans-serif;font-size:1.12rem;margin-bottom:1rem">Project Inquiries</h2>
+        <div id="inqList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ADMIN_CONFIG = {
+  apiEnabled: window.location.protocol !== 'file:'
+};
+const API = '/api/admin-api';
+let currentRevFilter = 'all';
+let cachedData = null;
+
+function esc(v) {
+  return String(v || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+}
+
+function broadcastSync() {
+  try {
+    const ch = new BroadcastChannel('solvera_reviews_sync');
+    ch.postMessage({ type: 'updated', ts: Date.now() });
+    ch.close();
+  } catch {}
+}
+
+async function checkHealth() {
+  const notice = document.getElementById('statusNotice');
+  if (!ADMIN_CONFIG.apiEnabled) {
+    notice.style.display = 'block';
+    notice.innerHTML = '<strong>Backend API Inactive on file:// preview:</strong> Start <code>npm start</code> (<code>node server.js</code>) or deploy with Netlify Functions to access server endpoints.';
+    return false;
+  }
+  try {
+    const res = await fetch(`${API}?action=health`);
+    if (!res.ok) throw new Error();
+    const h = await res.json();
+    const missing = [];
+    if (!h.authConfigured) missing.push('ADMIN_PASSWORD_HASH / SESSION_SECRET');
+    if (!h.storeConfigured) missing.push('UPSTASH_REDIS_REST_URL / TOKEN');
+    if (!h.googleBusinessConfigured) missing.push('GOOGLE_GBP_* (optional Google Reviews)');
+    if (missing.length) {
+      notice.style.display = 'block';
+      notice.innerHTML = `<strong>Backend Environment Setup Required:</strong> Missing ${missing.map(esc).join(', ')}. Configure in host environment variables (see <code>.env.example</code>).`;
+    } else {
+      notice.style.display = 'none';
+    }
+    return h.authConfigured;
+  } catch {
+    notice.style.display = 'block';
+    notice.innerHTML = '<strong>Serverless/Node API unreachable:</strong> Ensure <code>node server.js</code> or Netlify Functions is active.';
+    return false;
+  }
+}
+
+function renderReviewsList() {
+  const container = document.getElementById('revList');
+  if (!cachedData) return;
+  const rows = (cachedData.reviews || []).filter(r => currentRevFilter === 'all' || r.status === currentRevFilter);
+  if (!rows.length) {
+    container.innerHTML = '<p style="color:var(--slate);font-size:.88rem">No reviews in this queue.</p>';
+    return;
+  }
+  container.innerHTML = rows.map(r => {
+    const starsNum = Number(r.stars);
+    const eligibleNote = starsNum >= 4
+      ? '<span style="color:var(--signal)">4★–5★ Public Carousel Eligible</span>'
+      : '<span style="color:#FCA5A5">Hidden by Auto-Filter (&lt; 4★)</span>';
+    const badgeClass = r.status === 'approved' ? 'approved' : r.status === 'pending_approval' ? 'pending' : 'rejected';
+    const avatarHtml = r.profileImage && /^data:image\/(png|jpeg|webp);base64,/.test(r.profileImage)
+      ? `<img class="avatar-img" src="${r.profileImage}" alt="${esc(r.name)}">`
+      : '';
+    return `
+      <div class="item" data-rev-id="${esc(r.id)}">
+        <div class="row">
+          <div style="display:flex;align-items:center;gap:.65rem">
+            ${avatarHtml}
+            <div>
+              <strong>${esc(r.name)}</strong>${r.biz ? ` &middot; <span style="color:var(--slate)">${esc(r.biz)}</span>` : ''}
+              <div class="mono" style="margin-top:.15rem">
+                <span style="color:var(--gold)">${'★'.repeat(starsNum)}${'☆'.repeat(Math.max(0, 5 - starsNum))}</span>
+                &nbsp;(${starsNum}.0/5) &bull; ${eligibleNote} &bull; Source: ${esc(r.source || 'website')}
+              </div>
+            </div>
+          </div>
+          <span class="badge ${badgeClass}">${esc(r.status)}</span>
+        </div>
+        <p style="font-size:.88rem;color:var(--chalk);margin:.65rem 0">&ldquo;${esc(r.quote)}&rdquo;</p>
+        <div class="row">
+          <span class="mono" style="color:#737373">Submitted: ${esc(r.submittedAt ? new Date(r.submittedAt).toLocaleString() : '—')}</span>
+          <div style="display:flex;gap:.45rem;flex-wrap:wrap">
+            ${r.status !== 'approved' ? `<button class="ok" type="button" data-rev-act="approved">Approve</button>` : ''}
+            ${r.status !== 'rejected' ? `<button class="warn" type="button" data-rev-act="rejected">Reject</button>` : ''}
+            <button class="danger" type="button" data-rev-act="delete">Delete Spam</button>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+async function loadDashboard() {
+  const res = await fetch(`${API}?action=dashboard`, { credentials: 'same-origin' });
+  if (!res.ok) return false;
+  cachedData = await res.json();
+  document.getElementById('loginView').style.display = 'none';
+  document.getElementById('dashView').style.display = 'block';
+  document.getElementById('logoutBtn').style.display = 'inline-block';
+
+  document.getElementById('statsGrid').innerHTML = [
+    ['Total Reviews', cachedData.stats.totalReviews ?? 0],
+    ['Pending Reviews', cachedData.stats.pendingReviews ?? 0],
+    ['Live 4★–5★ Carousel', cachedData.stats.approvedEligibleReviews ?? 0],
+    ['Total Inquiries', cachedData.stats.totalInquiries ?? 0],
+    ['New Inquiries', cachedData.stats.newInquiries ?? 0]
+  ].map(([k, v]) => `<div class="card"><div class="mono">${k}</div><div class="stat-v">${v}</div></div>`).join('');
+
+  renderReviewsList();
+
+  document.getElementById('inqList').innerHTML = cachedData.inquiries.length ? cachedData.inquiries.map(i => `
+    <div class="item" data-inq-id="${esc(i.id)}">
+      <div class="row">
+        <strong>${esc(i.businessName)} (${esc(i.fullName)}) &mdash; ${esc(i.email)}</strong>
+        <select class="inq-status-sel" style="width:auto;margin:0;padding:.35rem .6rem">
+          ${['New','Reviewing','Discovery','Proposal','In Progress','Completed'].map(s => `<option${i.status === s ? ' selected' : ''}>${s}</option>`).join('')}
+        </select>
+      </div>
+      <p style="font-size:.85rem;color:var(--slate);margin:.45rem 0">${esc(i.mainProblem)}</p>
+      ${i.aiBrief ? `<pre style="white-space:pre-wrap;font-size:.76rem;color:#ccc;background:#0a0a0a;padding:.7rem;border-radius:8px;margin:.5rem 0">${esc(i.aiBrief)}</pre>` : ''}
+    </div>`).join('') : '<p style="color:var(--slate);font-size:.88rem">No inquiries stored yet.</p>';
+
+  return true;
+}
+
+document.getElementById('revFilterTabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-rfilter]');
+  if (!b) return;
+  currentRevFilter = b.dataset.rfilter;
+  document.querySelectorAll('#revFilterTabs .tab').forEach(t => t.classList.toggle('active', t === b));
+  renderReviewsList();
+});
+
+document.getElementById('revList').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-rev-act]');
+  if (!btn) return;
+  const item = btn.closest('[data-rev-id]');
+  const id = item?.dataset.revId;
+  const act = btn.dataset.revAct;
+  if (!id) return;
+  btn.disabled = true;
+
+  if (act === 'delete') {
+    await fetch(`${API}?action=delete_review`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ id })
+    });
+  } else {
+    await fetch(`${API}?action=review`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ id, status: act })
+    });
+  }
+  broadcastSync();
+  await loadDashboard();
+});
+
+document.getElementById('inqList').addEventListener('change', async e => {
+  const sel = e.target.closest('.inq-status-sel');
+  if (!sel) return;
+  const id = sel.closest('[data-inq-id]')?.dataset.inqId;
+  if (!id) return;
+  await fetch(`${API}?action=inquiry`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ id, status: sel.value })
+  });
+  await loadDashboard();
+});
+
+document.getElementById('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const errEl = document.getElementById('loginErr');
+  errEl.textContent = '';
+  if (!ADMIN_CONFIG.apiEnabled) {
+    errEl.textContent = 'Start node server or deploy serverless functions to sign in.';
+    return;
+  }
+  const password = document.getElementById('adminPass').value;
+  const res = await fetch(`${API}?action=login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ password })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    errEl.textContent = err.error || 'Authentication failed.';
+    return;
+  }
+  await loadDashboard();
+});
+
+document.getElementById('refreshBtn')?.addEventListener('click', loadDashboard);
+document.getElementById('logoutBtn').addEventListener('click', async () => {
+  await fetch(`${API}?action=logout`, { method: 'POST', credentials: 'same-origin' });
+  location.reload();
+});
+
+checkHealth().then(ok => { if (ok) loadDashboard(); });
+</script>
+</body>
+</html>
