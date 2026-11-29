@@ -6,6 +6,27 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
+// Lightweight zero-dependency .env loader (does not overwrite existing env vars)
+(function loadLocalEnv() {
+  const envPath = path.join(__dirname, '.env');
+  if (!fs.existsSync(envPath)) return;
+  try {
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const k = trimmed.slice(0, eq).trim();
+      let v = trimmed.slice(eq + 1).trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+        v = v.slice(1, -1);
+      }
+      if (process.env[k] === undefined) process.env[k] = v;
+    }
+  } catch {}
+})();
+
 const {
   COOKIE_NAME,
   parseCookies,
@@ -22,10 +43,15 @@ const {
   isGoogleBusinessConfigured,
   fetchGoogleBusinessReviews
 } = require('./netlify/functions/lib/reviews-core');
+const {
+  buildInquiryRecord,
+  enrichAndNotifyInquiry
+} = require('./netlify/functions/lib/inquiry-core');
 
 const PORT = Number(process.env.PORT || 3456);
+const HOST = process.env.HOST || '0.0.0.0';
 const ROOT_DIR = __dirname;
-const DATA_DIR = path.join(ROOT_DIR, 'data');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT_DIR, 'data'));
 const DB_FILE = path.join(DATA_DIR, 'solvera.db.json');
 
 const PUBLIC_FILES = {
@@ -43,6 +69,16 @@ const VALID_INQUIRY_STATUSES = ['New', 'Reviewing', 'Discovery', 'Proposal', 'In
 const VALID_REVIEW_STATUSES = ['pending_approval', 'approved', 'rejected', 'archived'];
 const reviewRateMap = new Map();
 const inquiryRateMap = new Map();
+const loginFailureMap = new Map();
+
+function pruneTimestampMap(map, maxAgeMs) {
+  if (map.size <= 500) return;
+  const now = Date.now();
+  for (const [k, ts] of map) {
+    const t = typeof ts === 'number' ? ts : ts?.windowStart || 0;
+    if (now - t > maxAgeMs) map.delete(k);
+  }
+}
 
 function ensureDb() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -66,7 +102,7 @@ function readDb() {
 
 function writeDb(db) {
   ensureDb();
-  const tmp = DB_FILE + '.tmp';
+  const tmp = `${DB_FILE}.${process.pid}.${Math.random().toString(36).slice(2, 7)}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
   fs.renameSync(tmp, DB_FILE);
 }
@@ -104,7 +140,9 @@ function readBody(req, maxBytes = 128000) {
 
 async function handleApi(req, res, urlObj) {
   const pathname = urlObj.pathname;
-  const ip = req.socket?.remoteAddress || 'unknown';
+  const xRealIp = String(req.headers['x-real-ip'] || '').trim();
+  const xFwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = xRealIp || xFwd || req.socket?.remoteAddress || 'unknown';
   const sessionSecret = process.env.SESSION_SECRET;
   const authConfigured = Boolean(process.env.ADMIN_PASSWORD_HASH && sessionSecret);
 
@@ -138,6 +176,7 @@ async function handleApi(req, res, urlObj) {
       db.reviews = db.reviews.slice(0, 500);
       writeDb(db);
       reviewRateMap.set(ip, now);
+      pruneTimestampMap(reviewRateMap, 60 * 1000);
       return sendJson(res, 201, { ok: true, id: parsed.record.id, status: parsed.record.status });
     }
     return sendJson(res, 405, { error: 'Method Not Allowed' });
@@ -153,50 +192,34 @@ async function handleApi(req, res, urlObj) {
     try { body = await readBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
     if (body._hp) return sendJson(res, 400, { error: 'Spam check triggered' });
 
-    const inquiry = {
-      id: `inq_${Date.now()}`,
-      fullName: sanitizeText(body.fullName, 80),
-      businessName: sanitizeText(body.businessName, 80),
-      email: sanitizeText(body.email, 120),
-      phone: sanitizeText(body.phone, 25),
-      businessType: sanitizeText(body.businessType, 80),
-      businessDescription: sanitizeText(body.businessDescription, 500),
-      mainProblem: sanitizeText(body.mainProblem, 260),
-      currentWorkflow: sanitizeText(body.currentWorkflow, 600),
-      desiredOutcome: sanitizeText(body.desiredOutcome, 600),
-      preferredSolution: sanitizeText(body.preferredSolution, 80),
-      budgetRange: sanitizeText(body.budgetRange, 60),
-      preferredTimeline: sanitizeText(body.preferredTimeline, 60),
-      additionalInfo: sanitizeText(body.additionalInfo, 800),
-      status: 'New',
-      internalNotes: '',
-      aiBrief: null,
-      aiStatus: process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY ? 'pending' : 'not_configured',
-      createdAt: new Date().toISOString()
-    };
+    const inquiry = buildInquiryRecord(body);
 
     if (!inquiry.fullName || !inquiry.businessName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inquiry.email) || !inquiry.mainProblem) {
       return sendJson(res, 400, { error: 'Missing required valid fields.' });
     }
+
+    const { aiStatus, emailDelivered, clientConfirmed } = await enrichAndNotifyInquiry(inquiry);
 
     const db = readDb();
     db.inquiries.unshift(inquiry);
     db.inquiries = db.inquiries.slice(0, 500);
     writeDb(db);
     inquiryRateMap.set(ip, now);
+    pruneTimestampMap(inquiryRateMap, 60 * 1000);
 
     return sendJson(res, 200, {
       ok: true,
       id: inquiry.id,
       savedToDb: true,
-      emailDelivered: false,
-      aiStatus: inquiry.aiStatus
+      emailDelivered,
+      clientConfirmed,
+      aiStatus
     });
   }
 
   if (pathname === '/api/admin-api') {
     const action = urlObj.searchParams.get('action') || '';
-    const isHttps = req.headers['x-forwarded-proto'] === 'https';
+    const isHttps = req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket?.encrypted);
 
     if (action === 'health') {
       return sendJson(res, 200, {
@@ -220,10 +243,21 @@ async function handleApi(req, res, urlObj) {
     }
 
     if (req.method === 'POST' && action === 'login') {
+      const now = Date.now();
+      const loginState = loginFailureMap.get(ip);
+      if (loginState && now - loginState.windowStart < 5 * 60 * 1000 && loginState.count >= 10) {
+        return sendJson(res, 429, { error: 'Too many failed login attempts. Please try again in a few minutes.' });
+      }
       if (!verifyPassword(body.password)) {
+        const nextState = loginState && now - loginState.windowStart < 5 * 60 * 1000
+          ? { windowStart: loginState.windowStart, count: loginState.count + 1 }
+          : { windowStart: now, count: 1 };
+        loginFailureMap.set(ip, nextState);
+        pruneTimestampMap(loginFailureMap, 5 * 60 * 1000);
         return sendJson(res, 401, { error: 'Invalid credentials.' });
       }
-      const token = signSession({ role: 'admin', exp: Date.now() + 12 * 3600 * 1000 }, sessionSecret);
+      loginFailureMap.delete(ip);
+      const token = signSession({ role: 'admin', exp: now + 12 * 3600 * 1000 }, sessionSecret);
       return sendJson(res, 200, { ok: true }, { 'Set-Cookie': makeCookieHeader(token, 43200, isHttps) });
     }
 
@@ -294,16 +328,36 @@ async function handleApi(req, res, urlObj) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
+  let urlObj;
+  try {
+    urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
+  } catch {
+    return sendJson(res, 400, { error: 'Invalid request URL' });
+  }
+
+  if (urlObj.pathname === '/healthz') {
+    const payload = JSON.stringify({ ok: true, status: 'healthy' });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    return res.end(req.method === 'HEAD' ? undefined : payload);
+  }
   if (urlObj.pathname.startsWith('/api/')) {
     return handleApi(req, res, urlObj);
+  }
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Method Not Allowed');
   }
 
   const route = PUBLIC_FILES[urlObj.pathname];
   if (!route) {
     const notFound = fs.readFileSync(path.join(ROOT_DIR, '404.html'));
     res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(notFound);
+    return res.end(req.method === 'HEAD' ? undefined : notFound);
   }
 
   const fullPath = path.join(ROOT_DIR, route.file);
@@ -314,9 +368,17 @@ const server = http.createServer(async (req, res) => {
     'X-Frame-Options': 'SAMEORIGIN',
     'Referrer-Policy': 'strict-origin-when-cross-origin'
   });
-  res.end(content);
+  res.end(req.method === 'HEAD' ? undefined : content);
 });
 
-server.listen(PORT, () => {
-  console.log(`SOLVERA full-stack server running on http://localhost:${PORT}/`);
+server.listen(PORT, HOST, () => {
+  console.log(`SOLVERA full-stack server running on http://localhost:${PORT}/ (bound ${HOST}:${PORT})`);
 });
+
+function shutdown(sig) {
+  console.log(`Received ${sig}, shutting down cleanly...`);
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

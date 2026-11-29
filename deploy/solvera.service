@@ -1,0 +1,35 @@
+[Unit]
+Description=SOLVERA Full-Stack Website (Node.js)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=solvera
+Group=solvera
+WorkingDirectory=/opt/solvera
+ExecStart=/usr/bin/node /opt/solvera/server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+# Create /opt/solvera/.env from deploy/.env.example before enabling admin login
+EnvironmentFile=-/opt/solvera/.env
+Environment=NODE_ENV=production
+Environment=PORT=3456
+Environment=HOST=127.0.0.1
+Environment=DATA_DIR=/opt/solvera/data
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=solvera
+
+# Process sandboxing
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/solvera/data
+
+[Install]
+WantedBy=multi-user.target

@@ -11,13 +11,23 @@ const requiredFiles = [
   'robots.txt',
   'sitemap.xml',
   'server.js',
+  'DEPLOYMENT.md',
   'netlify.toml',
   'netlify/functions/reviews.js',
   'netlify/functions/admin-api.js',
   'netlify/functions/submit-inquiry.js',
   'netlify/functions/lib/auth.js',
   'netlify/functions/lib/store.js',
-  'netlify/functions/lib/reviews-core.js'
+  'netlify/functions/lib/reviews-core.js',
+  'netlify/functions/lib/inquiry-core.js',
+  'deploy/Dockerfile',
+  'deploy/docker-compose.yml',
+  'deploy/Caddyfile',
+  'deploy/solvera.service',
+  'deploy/ubuntu-setup.sh',
+  'deploy/deploy.sh',
+  'deploy/backup.sh',
+  'deploy/.env.example'
 ];
 
 for (const rel of requiredFiles) {
@@ -27,7 +37,7 @@ for (const rel of requiredFiles) {
   }
 }
 
-for (const htmlFile of ['index.html', 'admin.html']) {
+for (const htmlFile of ['index.html', 'admin.html', 'privacy.html', 'terms.html', '404.html']) {
   const html = fs.readFileSync(path.join(root, htmlFile), 'utf8');
   const scripts = [...html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)];
   scripts.forEach(m => {

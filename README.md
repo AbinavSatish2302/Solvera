@@ -45,3 +45,7 @@ Configure all variables listed in `.env.example` (never store real secrets in Gi
 1. Purchase your domain and add it under Netlify → **Domain management → Add a domain**.
 2. Point DNS records (`A` / `CNAME`) per Netlify's instructions; HTTPS/SSL provisions automatically.
 3. Update canonical domain URLs in `sitemap.xml` (replace `https://solvera.example/` with `https://yourdomain.com/`), add verified domain in Resend (`RESEND_FROM_EMAIL`), and push to `main`.
+
+## Self-Hosted Ubuntu Deployment (VPS / Own Server)
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md) and the [deploy/](./deploy/) folder for self-hosting on Ubuntu 22.04/24.04 with Caddy automatic HTTPS, `systemd` or Docker Compose, repeatable Git deployments, and AES-256/GPG encrypted backups (`data/solvera.db.json`).

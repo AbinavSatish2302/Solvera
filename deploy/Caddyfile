@@ -1,0 +1,26 @@
+# SOLVERA Caddy Reverse Proxy Configuration
+# Replace YOUR_DOMAIN.com with your real domain once purchased and DNS is pointed.
+# Caddy automatically provisions and renews Let's Encrypt HTTPS certificates.
+
+YOUR_DOMAIN.com {
+    reverse_proxy {$SOLVERA_UPSTREAM:127.0.0.1:3456}
+    encode gzip zstd
+
+    request_body {
+        max_size 256KB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        -Server
+    }
+}
+
+# Optional: once a www DNS A record also points to your server, uncomment to redirect www -> root domain:
+# www.YOUR_DOMAIN.com {
+#     redir https://YOUR_DOMAIN.com{uri} permanent
+# }
