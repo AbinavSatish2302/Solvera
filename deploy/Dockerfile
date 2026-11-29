@@ -2,8 +2,10 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-COPY package.json ./
+COPY package*.json ./
+RUN npm ci --omit=dev 2>/dev/null || npm install --omit=dev
 COPY server.js ./
+COPY lib/ ./lib/
 COPY netlify/ ./netlify/
 COPY index.html admin.html privacy.html terms.html 404.html robots.txt sitemap.xml ./
 

@@ -11,6 +11,8 @@ const requiredFiles = [
   'robots.txt',
   'sitemap.xml',
   'server.js',
+  'render.yaml',
+  'lib/db.js',
   'DEPLOYMENT.md',
   'netlify.toml',
   'netlify/functions/reviews.js',

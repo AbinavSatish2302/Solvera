@@ -131,7 +131,8 @@ async function checkHealth() {
     const h = await res.json();
     const missing = [];
     if (!h.authConfigured) missing.push('ADMIN_PASSWORD_HASH / SESSION_SECRET');
-    if (!h.storeConfigured) missing.push('UPSTASH_REDIS_REST_URL / TOKEN');
+    if (!h.storeConfigured) missing.push('DATABASE_URL (or UPSTASH_REDIS_REST_URL / TOKEN)');
+    if (h.ephemeralStorageWarning) missing.push('DATABASE_URL (required on Render for persistent storage across restarts)');
     if (!h.googleBusinessConfigured) missing.push('GOOGLE_GBP_* (optional Google Reviews)');
     if (missing.length) {
       notice.style.display = 'block';

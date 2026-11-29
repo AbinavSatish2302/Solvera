@@ -1,6 +1,7 @@
-// SOLVERA Full-Stack Local & Self-Hosted Node Server
+// SOLVERA Full-Stack Node Server (Render Free Web Service, Local Dev & Self-Hosted)
 // Serves public static allowlist + real persisted API endpoints (/api/reviews, /api/admin-api, /api/submit-inquiry).
-// Stores database records safely in server-only ./data/solvera.db.json (never publicly accessible).
+// Uses PostgreSQL when DATABASE_URL is configured (recommended for Render), Upstash Redis if configured,
+// or server-only ./data/solvera.db.json locally (never publicly accessible).
 
 const http = require('http');
 const fs = require('fs');
@@ -37,7 +38,6 @@ const {
   clearCookieHeader
 } = require('./netlify/functions/lib/auth');
 const {
-  sanitizeText,
   parseReviewSubmission,
   buildPublicReviewFeed,
   isGoogleBusinessConfigured,
@@ -47,12 +47,11 @@ const {
   buildInquiryRecord,
   enrichAndNotifyInquiry
 } = require('./netlify/functions/lib/inquiry-core');
+const db = require('./lib/db');
 
 const PORT = Number(process.env.PORT || 3456);
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT_DIR = __dirname;
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT_DIR, 'data'));
-const DB_FILE = path.join(DATA_DIR, 'solvera.db.json');
 
 const PUBLIC_FILES = {
   '/': { file: 'index.html', mime: 'text/html; charset=utf-8' },
@@ -78,33 +77,6 @@ function pruneTimestampMap(map, maxAgeMs) {
     const t = typeof ts === 'number' ? ts : ts?.windowStart || 0;
     if (now - t > maxAgeMs) map.delete(k);
   }
-}
-
-function ensureDb() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DB_FILE)) {
-    fs.writeFileSync(DB_FILE, JSON.stringify({ reviews: [], inquiries: [] }, null, 2));
-  }
-}
-
-function readDb() {
-  ensureDb();
-  try {
-    const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-    return {
-      reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
-      inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : []
-    };
-  } catch {
-    return { reviews: [], inquiries: [] };
-  }
-}
-
-function writeDb(db) {
-  ensureDb();
-  const tmp = `${DB_FILE}.${process.pid}.${Math.random().toString(36).slice(2, 7)}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, DB_FILE);
 }
 
 function sendJson(res, status, data, extraHeaders = {}) {
@@ -148,13 +120,16 @@ async function handleApi(req, res, urlObj) {
 
   if (pathname === '/api/reviews') {
     if (req.method === 'GET') {
-      const db = readDb();
-      const extResult = await fetchGoogleBusinessReviews();
-      const eligible = buildPublicReviewFeed(db.reviews, extResult.reviews);
+      const [websiteReviews, extResult] = await Promise.all([
+        db.listReviews(500),
+        fetchGoogleBusinessReviews()
+      ]);
+      const eligible = buildPublicReviewFeed(websiteReviews, extResult.reviews);
       return sendJson(res, 200, {
         reviews: eligible,
         sources: {
           websiteStorageConfigured: true,
+          storageBackend: db.getStorageBackend(),
           googleBusinessConfigured: extResult.configured
         }
       });
@@ -171,10 +146,7 @@ async function handleApi(req, res, urlObj) {
       const parsed = parseReviewSubmission(body, ip);
       if (parsed.error) return sendJson(res, 400, { error: parsed.error });
 
-      const db = readDb();
-      db.reviews.unshift(parsed.record);
-      db.reviews = db.reviews.slice(0, 500);
-      writeDb(db);
+      await db.createReview(parsed.record);
       reviewRateMap.set(ip, now);
       pruneTimestampMap(reviewRateMap, 60 * 1000);
       return sendJson(res, 201, { ok: true, id: parsed.record.id, status: parsed.record.status });
@@ -200,10 +172,7 @@ async function handleApi(req, res, urlObj) {
 
     const { aiStatus, emailDelivered, clientConfirmed } = await enrichAndNotifyInquiry(inquiry);
 
-    const db = readDb();
-    db.inquiries.unshift(inquiry);
-    db.inquiries = db.inquiries.slice(0, 500);
-    writeDb(db);
+    await db.createInquiry(inquiry);
     inquiryRateMap.set(ip, now);
     pruneTimestampMap(inquiryRateMap, 60 * 1000);
 
@@ -211,6 +180,7 @@ async function handleApi(req, res, urlObj) {
       ok: true,
       id: inquiry.id,
       savedToDb: true,
+      storageBackend: db.getStorageBackend(),
       emailDelivered,
       clientConfirmed,
       aiStatus
@@ -222,9 +192,12 @@ async function handleApi(req, res, urlObj) {
     const isHttps = req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket?.encrypted);
 
     if (action === 'health') {
+      const storage = db.getStorageInfo();
       return sendJson(res, 200, {
         authConfigured,
-        storeConfigured: true,
+        storeConfigured: storage.configured,
+        storageBackend: storage.backend,
+        ephemeralStorageWarning: storage.ephemeralWarning,
         googleBusinessConfigured: isGoogleBusinessConfigured(),
         aiConfigured: Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY),
         emailConfigured: Boolean(process.env.RESEND_API_KEY)
@@ -271,30 +244,17 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 401, { error: 'Authentication required.' });
     }
 
-    const db = readDb();
-
     if (req.method === 'GET' && action === 'dashboard') {
-      const stats = {
-        totalInquiries: db.inquiries.length,
-        newInquiries: db.inquiries.filter(i => i.status === 'New').length,
-        inProgressProjects: db.inquiries.filter(i => i.status === 'In Progress').length,
-        completedProjects: db.inquiries.filter(i => i.status === 'Completed').length,
-        totalReviews: db.reviews.length,
-        pendingReviews: db.reviews.filter(r => r.status === 'pending_approval').length,
-        approvedEligibleReviews: db.reviews.filter(r => r.status === 'approved' && (r.stars === 4 || r.stars === 5)).length
-      };
-      return sendJson(res, 200, { stats, inquiries: db.inquiries, reviews: db.reviews });
+      const data = await db.getDashboardData();
+      return sendJson(res, 200, data);
     }
 
     if (req.method === 'PATCH' && action === 'inquiry') {
       const { id, status, internalNotes } = body;
       if (!id) return sendJson(res, 400, { error: 'Inquiry id required' });
       if (status && !VALID_INQUIRY_STATUSES.includes(status)) return sendJson(res, 400, { error: 'Invalid status' });
-      const item = db.inquiries.find(i => i.id === id);
+      const item = await db.updateInquiry(id, { status, internalNotes });
       if (!item) return sendJson(res, 404, { error: 'Not found' });
-      if (status) item.status = status;
-      if (typeof internalNotes === 'string') item.internalNotes = sanitizeText(internalNotes, 1000);
-      writeDb(db);
       return sendJson(res, 200, { ok: true, item });
     }
 
@@ -303,21 +263,16 @@ async function handleApi(req, res, urlObj) {
       if (!id || !VALID_REVIEW_STATUSES.includes(status)) {
         return sendJson(res, 400, { error: 'Valid review id and status required' });
       }
-      const item = db.reviews.find(r => r.id === id);
+      const item = await db.updateReviewStatus(id, status);
       if (!item) return sendJson(res, 404, { error: 'Review not found' });
-      item.status = status;
-      item.moderatedAt = new Date().toISOString();
-      writeDb(db);
       return sendJson(res, 200, { ok: true, item });
     }
 
     if ((req.method === 'DELETE' || req.method === 'POST') && action === 'delete_review') {
       const id = body.id || urlObj.searchParams.get('id');
       if (!id) return sendJson(res, 400, { error: 'Review id required' });
-      const prevLen = db.reviews.length;
-      db.reviews = db.reviews.filter(r => r.id !== id);
-      if (db.reviews.length === prevLen) return sendJson(res, 404, { error: 'Review not found' });
-      writeDb(db);
+      const deleted = await db.deleteReview(id);
+      if (!deleted) return sendJson(res, 404, { error: 'Review not found' });
       return sendJson(res, 200, { ok: true, deletedId: id });
     }
 
@@ -336,7 +291,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (urlObj.pathname === '/healthz') {
-    const payload = JSON.stringify({ ok: true, status: 'healthy' });
+    const payload = JSON.stringify({ ok: true, status: 'healthy', storage: db.getStorageBackend() });
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -345,7 +300,15 @@ const server = http.createServer(async (req, res) => {
     return res.end(req.method === 'HEAD' ? undefined : payload);
   }
   if (urlObj.pathname.startsWith('/api/')) {
-    return handleApi(req, res, urlObj);
+    try {
+      return await handleApi(req, res, urlObj);
+    } catch (err) {
+      console.error('API error:', err.message);
+      if (!res.headersSent) {
+        return sendJson(res, 500, { error: 'Internal server error' });
+      }
+      return;
+    }
   }
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -377,7 +340,10 @@ server.listen(PORT, HOST, () => {
 
 function shutdown(sig) {
   console.log(`Received ${sig}, shutting down cleanly...`);
-  server.close(() => process.exit(0));
+  server.close(async () => {
+    await db.close();
+    process.exit(0);
+  });
   setTimeout(() => process.exit(0), 5000).unref();
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
